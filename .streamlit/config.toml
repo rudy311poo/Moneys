@@ -1,0 +1,77 @@
+[server]
+address = "127.0.0.1"
+
+[client]
+toolbarMode = "minimal"
+
+[theme]
+base = "dark"
+primaryColor = "#3D8BFF"
+backgroundColor = "#07090D"
+secondaryBackgroundColor = "#121820"
+textColor = "#E8EEF6"
+borderColor = "#243044"
+dataframeBorderColor = "#243044"
+dataframeHeaderBackgroundColor = "#161D28"
+baseRadius = "0.7rem"
+buttonRadius = "full"
+font = "Outfit:https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap"
+headingFont = "Outfit:https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&display=swap"
+headingFontSizes = ["2.15rem", "1.28rem", "1.05rem"]
+headingFontWeights = [650, 600, 600]
+metricValueFontSize = "1.85rem"
+metricValueFontWeight = 650
+greenColor = "#2EE59D"
+redColor = "#FF4D5A"
+blueColor = "#3D8BFF"
+orangeColor = "#3D8BFF"
+chartCategoricalColors = ["#3D8BFF", "#2EE59D", "#FF4D5A", "#7AA2FF"]
+showWidgetBorder = true
+linkUnderline = false
+paddingTop = "1.15rem"
+paddingBottom = "2.5rem"
+
+[theme.sidebar]
+backgroundColor = "#05070A"
+secondaryBackgroundColor = "#10151C"
+textColor = "#E8EEF6"
+primaryColor = "#3D8BFF"
+borderColor = "#243044"
+
+[theme.light]
+base = "dark"
+primaryColor = "#3D8BFF"
+backgroundColor = "#07090D"
+secondaryBackgroundColor = "#121820"
+textColor = "#E8EEF6"
+borderColor = "#243044"
+dataframeBorderColor = "#243044"
+dataframeHeaderBackgroundColor = "#161D28"
+greenColor = "#2EE59D"
+redColor = "#FF4D5A"
+blueColor = "#3D8BFF"
+chartCategoricalColors = ["#3D8BFF", "#2EE59D", "#FF4D5A", "#7AA2FF"]
+
+[theme.light.sidebar]
+backgroundColor = "#05070A"
+secondaryBackgroundColor = "#10151C"
+textColor = "#E8EEF6"
+primaryColor = "#3D8BFF"
+borderColor = "#243044"
+
+[theme.dark]
+primaryColor = "#3D8BFF"
+backgroundColor = "#07090D"
+secondaryBackgroundColor = "#121820"
+textColor = "#E8EEF6"
+borderColor = "#243044"
+greenColor = "#2EE59D"
+redColor = "#FF4D5A"
+blueColor = "#3D8BFF"
+
+[theme.dark.sidebar]
+backgroundColor = "#05070A"
+secondaryBackgroundColor = "#10151C"
+textColor = "#E8EEF6"
+primaryColor = "#3D8BFF"
+borderColor = "#243044"

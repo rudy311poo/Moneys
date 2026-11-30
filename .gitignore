@@ -1,0 +1,27 @@
+.env
+cache.json
+home.json
+planning.json
+# added by Init-PersonalRepo
+.env.*
+!.env.example
+*.key
+*.pem
+*.pfx
+secrets.*
+credentials*.json
+token*.json
+config.local.*
+*.db
+*.sqlite
+*.sqlite3
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+venv/
+dist/
+build/
+*.log
+Thumbs.db
+.DS_Store
