@@ -111,7 +111,7 @@ def to_frames(data):
 
 
 def load_plan():
-    blank = {"birth_year": 0}
+    blank = {"birth_year": 0, "birth_month": 8, "birth_day": 24}
     if not PLAN_FILE.exists():
         return blank
     try:
@@ -121,11 +121,35 @@ def load_plan():
     year = int(saved.get("birth_year") or 0)
     if year < 1940 or year > 2010:
         year = 0
-    return {"birth_year": year}
+    month = int(saved.get("birth_month") or 8)
+    day = int(saved.get("birth_day") or 24)
+    if month < 1 or month > 12 or day < 1 or day > 31:
+        month, day = 8, 24
+    return {"birth_year": year, "birth_month": month, "birth_day": day}
 
 
 def save_plan(year):
-    PLAN_FILE.write_text(json.dumps({"birth_year": int(year)}))
+    current = load_plan()
+    PLAN_FILE.write_text(json.dumps({
+        "birth_year": int(year),
+        "birth_month": current["birth_month"],
+        "birth_day": current["birth_day"],
+    }))
+
+
+def years_from_now(years):
+    if years is None or years <= 0:
+        return "Already this age."
+    months_total = int(round(years * 12))
+    whole, months = divmod(months_total, 12)
+    parts = []
+    if whole:
+        parts.append(f"{whole} year" if whole == 1 else f"{whole} years")
+    if months:
+        parts.append(f"{months} month" if months == 1 else f"{months} months")
+    if not parts:
+        return "Already this age."
+    return f"{', '.join(parts)} from now."
 
 
 def load_home():
@@ -951,7 +975,14 @@ def metric_card(slot, label, value, note):
 
 def render_planning(accts, tx):
     plan = load_plan()
-    snap = build_snapshot(accts, tx, plan["birth_year"], datetime.now())
+    snap = build_snapshot(
+        accts,
+        tx,
+        plan["birth_year"],
+        datetime.now(),
+        birth_month=plan["birth_month"],
+        birth_day=plan["birth_day"],
+    )
     st.subheader("Planning")
     st.markdown(
         "<p class='soft'>From the linked accounts and the last 90 days. Projections are in today's dollars.</p>",
@@ -986,26 +1017,63 @@ def render_planning(accts, tx):
     runway = "—" if not snap["essential_monthly"] else f"{snap['runway']:.1f} months"
     metric_card(d1, "Emergency fund runway", runway, "Cash left after the earmarks, in months of essentials.")
     rate = snap["savings_rate"]
+    gross_note = "Employee 401k deposits versus gross pay. Employer match is separate."
+    if snap["gross_year"]:
+        gross_note = (
+            f"Employee 401k deposits versus {money(snap['gross_year'])} gross. "
+            "The regular deferral is 15% of pay. Employer match is separate."
+        )
     metric_card(
         d2,
         "Savings rate",
         "—" if rate is None else f"{rate * 100:.1f}%",
-        "Your 401k deposits versus take-home pay. Employer match is separate.",
+        gross_note,
+    )
+
+    e1, e2, e3, e4 = st.columns(4)
+    if snap["home_equity"] is None:
+        metric_card(e1, "Home equity", "—", "House value minus the mortgage.")
+        metric_card(e2, "Net sale proceeds", "—", "Equity after selling costs.")
+    else:
+        cost_pct = f"{snap['sale_cost_rate'] * 100:.0f}%"
+        metric_card(e1, "Home equity", money(snap["home_equity"]), "House value minus the Rocket mortgage.")
+        metric_card(
+            e2,
+            "Net sale proceeds",
+            money(snap["net_sale_proceeds"]),
+            f"Equity after {cost_pct} selling costs.",
+        )
+    qualified = snap["chase_qualified"]
+    goal = snap["chase_goal"]
+    metric_card(
+        e3,
+        "Chase direct deposits",
+        money(qualified),
+        f"{money(snap['chase_remaining'])} left of the {money(goal)} payroll goal. Counted since Nov 6.",
+    )
+    metric_card(
+        e4,
+        "Roof replacement",
+        f"{money(snap['roof_low'])}–{money(snap['roof_high'])}",
+        "Quotes in progress. Not reserved from cash.",
     )
 
     left, right = st.columns(2)
     with left:
         with st.container(border=True):
             st.subheader("Retirement projections")
+            year_key = "plan_birth_year"
+            if year_key not in st.session_state:
+                st.session_state[year_key] = str(plan["birth_year"] or "")
             entered = st.text_input(
                 "Birth year",
-                value=str(plan["birth_year"] or ""),
+                key=year_key,
                 placeholder="1980",
                 max_chars=4,
             )
             year = _plan_year(entered)
             if entered.strip() == "" and plan["birth_year"]:
-                save_plan(0)
+                st.session_state[year_key] = str(plan["birth_year"])
                 st.rerun()
             elif year and year != plan["birth_year"]:
                 save_plan(year)
@@ -1020,13 +1088,16 @@ def render_planning(accts, tx):
                     detail = "Already this age."
                 else:
                     shown = money(item["value"])
-                    detail = f"{item['years']} years from now."
+                    detail = years_from_now(item["years"])
                 metric_card(column, f"Age {item['age']}", shown, detail)
             rate_pct = f"{NOMINAL_RETURN * 100:.0f}%"
             inflation_pct = f"{INFLATION * 100:.1f}%"
+            birthday = datetime(2000, plan["birth_month"], plan["birth_day"])
             st.caption(
                 f"Today's dollars, using {rate_pct} growth and {inflation_pct} inflation. "
-                "Contributions keep going at the recent 401k pace. Age uses July 1 of the birth year."
+                "Pay rises with inflation, so contributions stay flat here. "
+                f"Includes the employer match and a {money(snap['roth_annual'])} Roth IRA deposit each January. "
+                f"Birthday is {birthday:%B} {birthday.day}."
             )
     with right:
         with st.container(border=True):

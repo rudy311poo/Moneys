@@ -13,8 +13,16 @@ NOMINAL_RETURN = 0.07
 INFLATION = 0.025
 REAL_RETURN = (1 + NOMINAL_RETURN) / (1 + INFLATION) - 1
 RETIREMENT_AGES = (55, 60, 62, 65)
-EMERGENCY_MONTHS = 3
-ESSENTIALS_NOTE = "3 months of mortgage, groceries, gas, power, water, trash, and phone"
+EMERGENCY_RESERVE = 15000.0
+EMERGENCY_NOTE = "Base savings in the Amex high-yield savings"
+DEFERRAL_RATE = 0.15
+SALE_COST_RATE = 0.07
+ROTH_LIMIT = 7500.0
+ROTH_CATCHUP = 8600.0
+CHASE_GOAL = 10000.0
+CHASE_START = datetime(2026, 11, 6)
+ROOF_LOW = 10000.0
+ROOF_HIGH = 11000.0
 
 _GAMBLE = (
     "courtside",
@@ -58,22 +66,6 @@ _ESSENTIAL = (
     "verizon",
     "trash",
 )
-_INSURANCE = (
-    "geico",
-    "allstate",
-    "progressive",
-    "state farm",
-    "liberty mutual",
-    "nationwide",
-    "usaa",
-    "travelers",
-    "lemonade",
-    "safeco",
-    "insurance",
-    "ins prem",
-)
-
-
 def _row_text(row):
     return f"{row.Institution} {row.Account}".lower()
 
@@ -119,6 +111,19 @@ def is_cash_account(row):
         return False
     text = _row_text(row)
     return any(word in text for word in ("checking", "savings", "banking"))
+
+
+def is_hysa(row):
+    return "high yield" in _row_text(row)
+
+
+def is_roth_account(row):
+    return "roth" in _row_text(row)
+
+
+def is_chase_checking(institution, account):
+    text = f"{institution} {account}".lower()
+    return "chase" in text and "checking" in text and "card" not in text
 
 
 def is_gambling(description):
@@ -171,11 +176,6 @@ def is_essential(description):
     return any(marker in text for marker in _ESSENTIAL)
 
 
-def is_insurance(description):
-    text = str(description).lower()
-    return any(marker in text for marker in _INSURANCE)
-
-
 def is_payroll(description):
     return "payroll" in str(description).lower()
 
@@ -195,27 +195,42 @@ def future_value(balance, annual_contribution, years, rate=REAL_RETURN):
     return grown + float(annual_contribution) * ((1 + rate) ** years - 1) / rate
 
 
-def age_from_birth_year(birth_year, today):
+def deposits_at_start(annual, years, rate=REAL_RETURN):
+    """Future value of a deposit made at the start of each year."""
+    years = max(0, float(years))
+    if years == 0 or not annual:
+        return 0.0
+    if rate == 0:
+        return float(annual) * years
+    return float(annual) * (1 + rate) * ((1 + rate) ** years - 1) / rate
+
+
+def age_from_birth_year(birth_year, today, month=8, day=24):
     if not birth_year:
         return None
-    birthday = datetime(int(birth_year), 7, 1)
+    birthday = datetime(int(birth_year), int(month), int(day))
     return today.year - birthday.year - ((today.month, today.day) < (birthday.month, birthday.day))
 
 
-def split_retirement_contributions(rows):
-    """Split 401k deposits into personal and employer amounts.
+def years_until_birthday(birth_year, target_age, today, month=8, day=24):
+    """Years from today until the August birthday in the year this age is reached."""
+    when = datetime(int(birth_year) + int(target_age), int(month), int(day))
+    return (when - today).total_seconds() / (365.25 * 24 * 3600)
+
+
+def contribution_days(rows):
+    """Split each 401k deposit day into personal and employer amounts.
 
     On a contribution day each fund is bought twice, and the larger buy is
     five times the smaller one. The smaller buy is the employer deposit.
     """
-    personal = 0.0
-    employer = 0.0
     by_day = {}
     for when, amount, description in rows:
         if amount <= 0:
             continue
         by_day.setdefault(when.date(), {}).setdefault(str(description), []).append(float(amount))
-    for funds in by_day.values():
+    days = []
+    for day, funds in by_day.items():
         day_personal = 0.0
         day_employer = 0.0
         for amounts in funds.values():
@@ -227,9 +242,48 @@ def split_retirement_contributions(rows):
             else:
                 day_personal += sum(positive)
         if day_personal + day_employer >= 200:
-            personal += day_personal
-            employer += day_employer
+            days.append((day, day_personal, day_employer))
+    return days
+
+
+def split_retirement_contributions(rows):
+    personal = 0.0
+    employer = 0.0
+    for _, day_personal, day_employer in contribution_days(rows):
+        personal += day_personal
+        employer += day_employer
     return personal, employer
+
+
+def _median(values):
+    ordered = sorted(values)
+    if not ordered:
+        return None
+    mid = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[mid]
+    return (ordered[mid - 1] + ordered[mid]) / 2
+
+
+def pays_per_year(dates):
+    ordered = sorted(set(dates))
+    if len(ordered) < 2:
+        return 26
+    gaps = [(b - a).days for a, b in zip(ordered, ordered[1:])]
+    gap = _median(gaps)
+    if 12 <= gap <= 16:
+        return 26
+    if 6 <= gap <= 8:
+        return 52
+    if 28 <= gap <= 32:
+        return 12
+    return max(1, round(365 / gap))
+
+
+def roth_annual_limit(age):
+    if age is not None and age >= 50:
+        return ROTH_CATCHUP
+    return ROTH_LIMIT
 
 
 def _sum_balance(accts, predicate):
@@ -249,7 +303,7 @@ def _window(tx, today, days):
     return posted.loc[posted.Date > start]
 
 
-def build_snapshot(accts, tx, birth_year, today, days=90):
+def build_snapshot(accts, tx, birth_year, today, days=90, birth_month=8, birth_day=24):
     cash = _sum_balance(accts, is_cash_account)
     taxable = _sum_balance(accts, is_taxable_account)
     retirement = _sum_balance(accts, is_retirement_account)
@@ -265,10 +319,8 @@ def build_snapshot(accts, tx, birth_year, today, days=90):
     refunds = 0.0
     buy_ins = 0.0
     payouts = 0.0
-    property_tax = 0.0
     mortgage_payments = []
     other_essential = 0.0
-    insurance_paid = []
     payroll = 0.0
     contribution_rows = []
 
@@ -291,14 +343,11 @@ def build_snapshot(accts, tx, birth_year, today, days=90):
                     payouts += amount
                 continue
             if is_property_tax(description) and amount < 0:
-                property_tax += -amount
                 continue
             if is_card_payment(description) or is_internal_transfer(description):
                 continue
             if amount < 0:
                 spent = -amount
-                if is_insurance(description):
-                    insurance_paid.append(spent)
                 if is_mortgage_payment(description):
                     mortgage_payments.append(spent)
                 elif is_essential(description):
@@ -324,43 +373,68 @@ def build_snapshot(accts, tx, birth_year, today, days=90):
         mortgage_monthly = 0.0
     essential_monthly = mortgage_monthly + (other_essential / months)
 
-    # Home and auto premiums are paid once a year, so reserve the bills themselves.
-    insurance_annual = sum(insurance_paid)
-
-    emergency_reserve = essential_monthly * EMERGENCY_MONTHS
-    if insurance_annual:
-        insurance_note = "Nationwide home and auto premiums in this window"
+    hysa = _sum_balance(accts, is_hysa)
+    escrow = max(0.0, hysa - EMERGENCY_RESERVE)
+    if hysa:
+        escrow_note = "High-yield savings above the $15,000 base"
     else:
-        insurance_note = "August Nationwide bills are outside this 90-day feed"
+        escrow_note = "No high-yield savings account linked"
     earmarks = [
-        ("Emergency reserve", emergency_reserve, ESSENTIALS_NOTE),
-        ("Property tax", property_tax, "Last county payment in this window" if property_tax else "No county tax payment in this window"),
-        ("Insurance", insurance_annual, insurance_note),
+        ("Emergency reserve", EMERGENCY_RESERVE, EMERGENCY_NOTE),
+        ("Tax and insurance", escrow, escrow_note),
     ]
     reserved = sum(amount for _, amount, _ in earmarks)
     unallocated = cash - reserved
     runway = (unallocated / essential_monthly) if essential_monthly and unallocated > 0 else 0.0
 
-    personal, employer = split_retirement_contributions(contribution_rows)
+    pay_days = contribution_days(contribution_rows)
+    personal = sum(amount for _, amount, _ in pay_days)
+    employer = sum(match for _, _, match in pay_days)
     scale = 365.0 / days
     personal_year = personal * scale
     employer_year = employer * scale
     payroll_year = payroll * scale
-    savings_base = payroll + personal
-    savings_rate = (personal / savings_base) if savings_base else None
+    matched = [amount for _, amount, match in pay_days if match > 0]
+    regular_deferral = _median(matched)
+    gross_year = None
+    if regular_deferral and DEFERRAL_RATE:
+        gross_year = (regular_deferral / DEFERRAL_RATE) * pays_per_year(day for day, _, _ in pay_days)
+    savings_rate = (personal_year / gross_year) if gross_year else None
 
-    age = age_from_birth_year(birth_year, today)
-    annual_contribution = personal_year + employer_year
+    house = _sum_balance(accts, is_house)
+    mortgage_owed = max(0.0, -_sum_balance(accts, is_mortgage_account))
+    if house > 0:
+        home_equity = house - mortgage_owed
+        net_sale_proceeds = house * (1 - SALE_COST_RATE) - mortgage_owed
+    else:
+        home_equity = None
+        net_sale_proceeds = None
+
+    chase_qualified = 0.0
+    if tx is not None and not tx.empty:
+        for row in tx.itertuples(index=False):
+            if bool(getattr(row, "Pending", False)):
+                continue
+            if row.Date < CHASE_START:
+                continue
+            if not is_chase_checking(row.Institution, row.Account):
+                continue
+            if float(row.Amount) > 0 and is_payroll(row.Description):
+                chase_qualified += float(row.Amount)
+
+    age = age_from_birth_year(birth_year, today, birth_month, birth_day)
+    roth_annual = roth_annual_limit(age)
+    payroll_contribution = personal_year + employer_year
     projections = []
     for target in RETIREMENT_AGES:
         if age is None:
             projections.append({"age": target, "value": None, "years": None})
             continue
-        years = target - age
+        years = years_until_birthday(birth_year, target, today, birth_month, birth_day)
         projections.append({
             "age": target,
             "years": years,
-            "value": future_value(retirement, annual_contribution, years),
+            "value": future_value(retirement, payroll_contribution, years) + deposits_at_start(roth_annual, years),
         })
 
     return {
@@ -388,7 +462,21 @@ def build_snapshot(accts, tx, birth_year, today, days=90):
         "employer_year": employer_year,
         "payroll_year": payroll_year,
         "savings_rate": savings_rate,
+        "gross_year": gross_year,
         "age": age,
         "projections": projections,
         "real_return": REAL_RETURN,
+        "hysa": hysa,
+        "house": house,
+        "mortgage_owed": mortgage_owed,
+        "home_equity": home_equity,
+        "net_sale_proceeds": net_sale_proceeds,
+        "sale_cost_rate": SALE_COST_RATE,
+        "chase_qualified": chase_qualified,
+        "chase_goal": CHASE_GOAL,
+        "chase_remaining": max(0.0, CHASE_GOAL - chase_qualified),
+        "roof_low": ROOF_LOW,
+        "roof_high": ROOF_HIGH,
+        "roth_annual": roth_annual,
+        "roth_balance": _sum_balance(accts, is_roth_account),
     }
